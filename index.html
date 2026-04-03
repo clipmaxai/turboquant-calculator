@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TurboQuant Calculator — KV Cache Compression Savings</title>
+<meta name="description" content="Calculate GPU memory savings and cost reduction from KV cache compression using TurboQuant techniques.">
+<meta property="og:title" content="TurboQuant Calculator">
+<meta property="og:description" content="See how much you can save with KV cache compression.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0f;--surface:#12121a;--border:#1e1e2e;--text:#e0e0e0;--muted:#888;--accent:#6366f1;--accent2:#818cf8;--green:#22c55e;--red:#ef4444;--orange:#f59e0b}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);line-height:1.6}
+.container{max-width:900px;margin:0 auto;padding:20px}
+header{text-align:center;padding:40px 0 10px}
+header h1{font-size:2rem;background:linear-gradient(135deg,var(--accent),var(--green));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+header p{color:var(--muted);margin-top:8px;max-width:600px;margin-left:auto;margin-right:auto}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px;margin:20px 0}
+.card h2{font-size:1.1rem;margin-bottom:16px;color:var(--accent2)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.field label{display:block;font-size:.85rem;color:var(--muted);margin-bottom:4px}
+.field input,.field select{width:100%;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:10px;border-radius:8px;font-size:1rem}
+.results{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:20px 0}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;text-align:center}
+.stat .value{font-size:2rem;font-weight:800;margin:8px 0}
+.stat .label{font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+.stat.green .value{color:var(--green)}
+.stat.accent .value{color:var(--accent2)}
+.stat.orange .value{color:var(--orange)}
+.chart-section{margin:20px 0}
+.bar-group{margin:12px 0}
+.bar-label{font-size:.85rem;color:var(--muted);margin-bottom:4px}
+.bar-track{background:var(--bg);border-radius:6px;height:32px;position:relative;overflow:hidden}
+.bar-fill{height:100%;border-radius:6px;display:flex;align-items:center;padding:0 12px;font-size:.8rem;font-weight:600;transition:width .6s ease}
+.bar-fill.before{background:var(--red)}
+.bar-fill.after{background:var(--green)}
+.explain{color:var(--muted);font-size:.9rem;line-height:1.8}
+.explain h3{color:var(--text);margin:16px 0 8px}
+.explain ul{padding-left:20px}
+.cta{background:linear-gradient(135deg,var(--accent),#4f46e5);border:none;border-radius:12px;padding:24px;text-align:center;margin:30px 0}
+.cta h2{color:#fff;margin-bottom:8px}
+.cta p{color:rgba(255,255,255,.8);margin-bottom:16px}
+.cta a{display:inline-block;background:#fff;color:var(--accent);padding:12px 32px;border-radius:8px;font-weight:700;text-decoration:none}
+@media(max-width:768px){.grid,.results{grid-template-columns:1fr}.stat .value{font-size:1.5rem}}
+</style>
+</head>
+<body>
+<div class="container">
+<header>
+<h1>⚡ TurboQuant Calculator</h1>
+<p>Estimate GPU memory savings, throughput gains, and cost reduction from KV cache compression</p>
+</header>
+
+<div class="card">
+<h2>Your Configuration</h2>
+<div class="grid">
+<div class="field"><label>Model Size (Billion params)</label><input type="number" id="params" value="70" min="1"></div>
+<div class="field"><label>Context Length (tokens)</label><select id="context"><option value="4096">4K</option><option value="8192">8K</option><option value="16384">16K</option><option value="32768" selected>32K</option><option value="65536">64K</option><option value="131072">128K</option></select></div>
+<div class="field"><label>Batch Size</label><input type="number" id="batch" value="32" min="1"></div>
+<div class="field"><label>GPU Memory (GB)</label><input type="number" id="gpuMem" value="80" min="1"></div>
+<div class="field"><label>GPU Cost ($/hour)</label><input type="number" id="cost" value="2.50" min="0" step="0.1"></div>
+<div class="field"><label>Hours/Day Running</label><input type="number" id="hours" value="24" min="1" max="24"></div>
+</div>
+</div>
+
+<div class="results">
+<div class="stat green"><div class="label">Memory Reduction</div><div class="value" id="memReduce">—</div></div>
+<div class="stat accent"><div class="label">Throughput Gain</div><div class="value" id="throughput">—</div></div>
+<div class="stat orange"><div class="label">Monthly Savings</div><div class="value" id="savings">—</div></div>
+</div>
+
+<div class="card chart-section">
+<h2>Before vs After</h2>
+<div class="bar-group"><div class="bar-label">KV Cache Memory</div><div class="bar-track"><div class="bar-fill before" id="barMemBefore"></div></div><div class="bar-track" style="margin-top:4px"><div class="bar-fill after" id="barMemAfter"></div></div></div>
+<div class="bar-group"><div class="bar-label">Throughput (tokens/sec)</div><div class="bar-track"><div class="bar-fill before" id="barThrBefore"></div></div><div class="bar-track" style="margin-top:4px"><div class="bar-fill after" id="barThrAfter"></div></div></div>
+<div class="bar-group"><div class="bar-label">Monthly Cost</div><div class="bar-track"><div class="bar-fill before" id="barCostBefore"></div></div><div class="bar-track" style="margin-top:4px"><div class="bar-fill after" id="barCostAfter"></div></div></div>
+</div>
+
+<div class="card explain">
+<h2>How KV Cache Compression Works</h2>
+<h3>The Problem</h3>
+<p>During inference, transformer models store key-value (KV) pairs for every token in the context window. For large models with long contexts, this KV cache dominates GPU memory — often exceeding the model weights themselves.</p>
+<h3>TurboQuant's Approach</h3>
+<ul>
+<li><strong>Quantize KV cache to 2-bit precision</strong> — down from 16-bit, achieving ~6x memory reduction for the KV cache portion</li>
+<li><strong>Non-uniform quantization</strong> — preserves outlier values that matter most for attention quality</li>
+<li><strong>Per-channel scaling</strong> — maintains accuracy across different attention heads</li>
+<li><strong>Minimal quality loss</strong> — less than 1% degradation on most benchmarks</li>
+</ul>
+<h3>Why It Matters</h3>
+<p>With 6x less KV cache memory, you can serve larger batches (up to 8x throughput improvement), use longer contexts, or run on cheaper GPUs — translating directly to lower inference costs.</p>
+</div>
+
+<div class="cta">
+<h2>Need Help Optimizing Your Inference Stack?</h2>
+<p>We help teams deploy quantized models at scale with minimal quality loss.</p>
+<a href="mailto:hello@example.com">Get in Touch →</a>
+</div>
+</div>
+
+<script>
+function calc(){
+const params=+document.getElementById('params').value;
+const ctx=+document.getElementById('context').value;
+const batch=+document.getElementById('batch').value;
+const gpuMem=+document.getElementById('gpuMem').value;
+const costHr=+document.getElementById('cost').value;
+const hours=+document.getElementById('hours').value;
+
+// KV cache size: 2 * num_layers * d_model * context * batch * 2bytes (FP16)
+// Approximation: layers ≈ params_B * 0.8, d_model ≈ sqrt(params_B * 1e9 / layers) but simplified:
+// KV cache ≈ 2 * 2 * params_B * ctx * batch / 1e6 GB (rough heuristic)
+const kvCacheGB = 2 * 2 * params * ctx * batch * 2 / 1e12; // very rough
+const kvCompressed = kvCacheGB / 6;
+const memReduction = kvCacheGB - kvCompressed;
+const memReductionPct = kvCacheGB > 0 ? (memReduction / gpuMem * 100) : 0;
+
+// Throughput: freed memory allows ~proportional batch increase
+const throughputMultiplier = Math.min(8, 1 + (memReduction / gpuMem) * 7);
+
+// Cost: with higher throughput, cost per token drops
+const monthlyCost = costHr * hours * 30;
+const newMonthlyCost = monthlyCost / throughputMultiplier;
+const monthlySavings = monthlyCost - newMonthlyCost;
+
+document.getElementById('memReduce').textContent = memReductionPct > 0 ? memReductionPct.toFixed(0) + '%' : '—';
+document.getElementById('throughput').textContent = throughputMultiplier.toFixed(1) + 'x';
+document.getElementById('savings').textContent = '$' + monthlySavings.toFixed(0);
+
+// Bars
+setBar('barMemBefore', 100, kvCacheGB.toFixed(1) + ' GB');
+setBar('barMemAfter', (kvCompressed/kvCacheGB*100)||0, kvCompressed.toFixed(1) + ' GB');
+setBar('barThrBefore', (1/throughputMultiplier*100), '1x baseline');
+setBar('barThrAfter', 100, throughputMultiplier.toFixed(1) + 'x');
+setBar('barCostBefore', 100, '$' + monthlyCost.toFixed(0) + '/mo');
+setBar('barCostAfter', (newMonthlyCost/monthlyCost*100)||0, '$' + newMonthlyCost.toFixed(0) + '/mo');
+}
+
+function setBar(id,pct,label){
+const el=document.getElementById(id);
+el.style.width=Math.max(pct,8)+'%';
+el.textContent=label;
+}
+
+document.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',calc));
+calc();
+</script>
+</body>
+</html>
